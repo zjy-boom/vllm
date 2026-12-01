@@ -1328,6 +1328,10 @@ class Platform:
         """Get device specific communicator class for distributed communication."""
         return "vllm.distributed.device_communicators.base_device_communicator.DeviceCommunicatorBase"  # noqa
 
+    def supports_non_gated_moe(self) -> bool:
+        """Whether this platform supports MoE activations without a gate."""
+        return self.is_cuda_alike() or self.is_xpu()
+
     @classmethod
     def supports_eplb(cls) -> bool:
         """Whether this platform can run expert parallel load balancing."""

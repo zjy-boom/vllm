@@ -16,6 +16,7 @@ from torch.nn import Parameter
 from torch.nn import functional as F
 
 import vllm.model_executor.layers.fused_moe  # noqa
+import vllm.model_executor.layers.fused_moe.config as moe_config_module
 import vllm.model_executor.layers.fused_moe.fused_moe as fused_moe_module
 import vllm.model_executor.layers.fused_moe.modular_kernel as mk
 from tests.kernels.moe.utils import (
@@ -82,6 +83,7 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
     quantize_weights,
 )
 from vllm.platforms import current_platform
+from vllm.platforms.interface import Platform, PlatformEnum
 from vllm.scalar_type import ScalarType, scalar_types
 from vllm.triton_utils import tl
 from vllm.utils.import_utils import has_deep_ep_v2
@@ -92,6 +94,25 @@ DEVICE_TYPE = current_platform.device_type
 requires_deep_ep_v2 = pytest.mark.skipif(
     not has_deep_ep_v2(), reason="Requires DeepEP v2 (ElasticBuffer)"
 )
+
+
+def test_non_gated_moe_platform_opt_in(monkeypatch):
+    class Plugin(Platform):
+        _enum = PlatformEnum.OOT
+        device_name = "test_plugin"
+
+    class NonGatedPlugin(Plugin):
+        def supports_non_gated_moe(self) -> bool:
+            return True
+
+    monkeypatch.setattr(moe_config_module, "current_platform", NonGatedPlugin())
+    config = make_dummy_moe_config(activation=MoEActivation.RELU2_NO_MUL)
+    assert config.w13_num_shards == 1
+
+    monkeypatch.setattr(moe_config_module, "current_platform", Plugin())
+    with pytest.raises(NotImplementedError, match="is_act_and_mul=False"):
+        make_dummy_moe_config(activation=MoEActivation.RELU2_NO_MUL)
+    assert make_dummy_moe_config(activation=MoEActivation.SILU).w13_num_shards == 2
 
 
 @pytest.mark.skipif(not current_platform.is_xpu(), reason="Requires XPU execution")
