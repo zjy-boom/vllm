@@ -546,6 +546,32 @@ def test_flash_attention_diffkv_dcp(vllm_runner, tmp_path):
     )
 
 
+@pytest.mark.skipif(
+    not current_platform.is_cuda() or not current_platform.has_device_capability(90),
+    reason="MLA+DCP requires CUDA compute capability 9.0 or higher",
+)
+@multi_gpu_test(num_gpus=2)
+def test_mla_dcp_online_fp8(vllm_runner):
+    """DCP must allocate workspaces while online FP8 weights are still on meta."""
+    with vllm_runner(
+        "deepseek-ai/DeepSeek-V2-Lite-Chat",
+        quantization="fp8_per_tensor",
+        block_size=64,
+        tensor_parallel_size=2,
+        decode_context_parallel_size=2,
+        distributed_executor_backend="mp",
+        dtype="bfloat16",
+        enforce_eager=True,
+    ) as runner:
+        params = SamplingParams(
+            temperature=0, max_tokens=2, ignore_eos=True, logprobs=1
+        )
+        output = runner.get_llm().generate(["Hello"], params)[0].outputs[0]
+        assert len(output.token_ids) == 2
+        assert output.cumulative_logprob is not None
+        assert math.isfinite(output.cumulative_logprob)
+
+
 def _collect_dcp_routing_rows(vllm_runner, tp_size: int, dcp_size: int) -> np.ndarray:
     """Return the cold rows after checking prefix-cache and CPU-reload rows."""
     max_tokens = 4
