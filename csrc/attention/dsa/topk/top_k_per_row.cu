@@ -834,6 +834,15 @@ void top_k_per_row_decode(const torch::stable::Tensor& logits, int64_t next_n,
   STD_TORCH_CHECK(topK > 0 && topK <= 8192,
                   "top_k_per_row_decode: topK must be in [1, 8192], got ",
                   topK);
+  STD_TORCH_CHECK(numRows >= 0,
+                  "top_k_per_row_decode: numRows must be non-negative");
+  // All decode kernels write packed rows of topK indices.
+  STD_TORCH_CHECK(indices.dim() == 2 && indices.size(0) >= numRows &&
+                      indices.size(1) == topK && indices.is_contiguous(),
+                  "top_k_per_row_decode: indices must be contiguous and 2D "
+                  "with at least ",
+                  numRows, " rows and ", topK, " columns");
+  if (numRows == 0) return;
   constexpr int kSortingAlgorithmThreshold = 12288;
   constexpr int kSplitWorkThreshold = 200 * 1000;
   constexpr int kNumThreadsPerBlock = 512;

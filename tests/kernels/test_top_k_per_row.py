@@ -322,6 +322,46 @@ def test_top_k_per_row(
     ), "CUDA top_k_per_row_prefill results don't match torch.topk"
 
 
+@pytest.mark.skipif(
+    not current_platform.is_cuda_alike(), reason="This test requires CUDA or ROCm"
+)
+def test_top_k_per_row_decode_indices_layout() -> None:
+    """Decode writes packed rows and must leave spare output rows untouched."""
+    rows, width, top_k = 2, 64, 16
+    logits = torch.arange(rows * width, device="cuda", dtype=torch.float32).view(
+        rows, width
+    )
+    lengths = torch.full((rows,), width, device="cuda", dtype=torch.int32)
+    out = torch.full((rows + 1, top_k), -1, device="cuda", dtype=torch.int32)
+
+    def decode(indices: torch.Tensor, num_rows: int = rows) -> None:
+        torch.ops._C.top_k_per_row_decode(
+            logits, 1, lengths, indices, num_rows, *logits.stride(), top_k
+        )
+
+    decode(out)
+    expected = logits.topk(top_k).indices.sort().values
+    assert torch.equal(out[:rows].sort().values, expected)
+    assert (out[rows] == -1).all()
+
+    active = out[:rows]
+    for invalid in (
+        active.flatten(),
+        active[:1],
+        active.view(-1, top_k // 2),
+        out.view(rows, -1),
+        active.view(top_k, rows).T,
+    ):
+        with pytest.raises(RuntimeError, match="top_k_per_row_decode: indices"):
+            decode(invalid)
+
+    with pytest.raises(RuntimeError, match="top_k_per_row_decode: numRows"):
+        decode(out, -1)
+    out.fill_(-1)
+    decode(out, 0)
+    assert (out == -1).all()
+
+
 def _run_top_k_per_row_decode_test(
     top_k: int,
     batch_size: int,
